@@ -73,11 +73,13 @@ services:
       - |
         sed -e 's/\$${TELEGRAM_BOT_TOKEN}/'$$TELEGRAM_BOT_TOKEN'/g' \
             -e 's/\$${TELEGRAM_CHAT_ID}/'$$TELEGRAM_CHAT_ID'/g' \
+            -e 's|\$${HEARTBEAT_URL}|'$$HEARTBEAT_URL'|g' \
             /etc/alertmanager/alertmanager.tmpl.yml > /tmp/alertmanager.yml
         exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     environment:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+      - HEARTBEAT_URL=${HEARTBEAT_URL:-http://127.0.0.1:1/heartbeat-url-not-set}
       - TZ=Asia/Tashkent
     restart: unless-stopped
 

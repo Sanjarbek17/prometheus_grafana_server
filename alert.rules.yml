@@ -1,6 +1,16 @@
 groups:
   - name: node_exporter_alerts
     rules:
+      # Always-firing heartbeat. Alertmanager forwards it to healthchecks.io every minute;
+      # if the pings stop (server off, Docker dead, no internet) healthchecks.io alerts Telegram.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Heartbeat — this alert is always firing"
+          description: "Used as a dead man's switch. It never reaches Telegram directly."
+
       # Alert for any node exporter target that is down
       - alert: InstanceDown
         expr: up{job="node"} == 0

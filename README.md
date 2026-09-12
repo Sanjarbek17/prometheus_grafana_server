@@ -46,6 +46,25 @@ The `prometheus.yml` file defines the scrape targets. By default, it is configur
 - **First Login**: You will be prompted to change the default password (`admin/admin`).
 - **Data Source**: To add Prometheus as a data source in Grafana, use the URL `http://prometheus:9090`.
 
+## 💓 Dead man's switch (server-down detection)
+
+Every server monitors itself, so when a server dies its own Alertmanager dies too and nothing is sent.
+To catch that, each stack sends a heartbeat to [healthchecks.io](https://healthchecks.io) every minute.
+If the pings stop, **healthchecks.io** (not the server) posts "DOWN" to Telegram, and "UP" when they resume.
+
+How it works:
+1. `alert.rules.yml` has a `Watchdog` alert (`expr: vector(1)`) that is always firing.
+2. `alertmanager.yml` routes `Watchdog` to the `heartbeat` webhook receiver (`repeat_interval: 1m`) — it never reaches Telegram.
+3. The webhook URL comes from `HEARTBEAT_URL` in `.env`.
+
+Setup (once per server):
+1. On healthchecks.io create a check named after the server: **Period 2 min, Grace 3 min**.
+2. Add the Telegram integration (same chat as the alerts) to the check.
+3. Put the ping URL in `.env`: `HEARTBEAT_URL=https://hc-ping.com/<uuid>` and `docker compose up -d alertmanager`.
+4. Test: `docker compose stop alertmanager` → Telegram "DOWN" after ~3 min → `docker compose start alertmanager` → "UP".
+
+Hosts without the Docker stack (Raspberry Pi): `sudo deploy/heartbeat-cron/install.sh https://hc-ping.com/<uuid>` installs a 1-minute cron ping instead.
+
 ## 🧹 Maintenance
 
 **Stop the services:**
@@ -75,7 +94,70 @@ If your Ubuntu server uses a strict internal firewall like UFW, it will block tr
 sudo ufw allow from 172.16.0.0/12
 ```
 
+### Disk shows the wrong size / stuck at 100% on hosts with **snap** Docker
+If a host runs Docker installed as a **snap** (`which docker` → `/snap/bin/docker`), the
+containerized `node_exporter` reports a bogus root-disk size (`node_filesystem_size_bytes` for
+`/` equals `avail`, ~8 GB) and Grafana's "Disk Space Used Basic" panel sticks near 100%.
+
+**Why:** snap-confined `dockerd` runs in its own mount namespace and replaces the bind-mounted
+host root (`- /:/rootfs:ro`) with an empty tmpfs, so `--path.rootfs=/rootfs` stats a fake
+filesystem instead of the real disk. This does **not** affect hosts running Docker from apt.
+
+**The Fix:** run `node_exporter` natively on that host instead of in a container.
+```bash
+sudo deploy/node-exporter-host/install.sh          # installs binary + systemd unit on :9107
+```
+Then stop the containerized exporter on this host only, by creating a (gitignored)
+`docker-compose.override.yml` next to `docker-compose.yml`:
+```yaml
+services:
+  node_exporter:
+    profiles: ["disabled-on-this-host"]   # keeps `docker compose up -d` from recreating it
+```
+No change to `prometheus.yml` is needed — Prometheus keeps scraping `host.docker.internal:9107`,
+which now reaches the host-native exporter. Other (apt-Docker) servers are unaffected and keep
+using the containerized exporter.
+
+### Small / slow hosts that should not run Docker at all (Raspberry Pi)
+
+Some machines are only ever **monitored targets**, never monitoring servers — the Raspberry Pi 4
+(`ssh pi`, 192.168.1.104) is the first of these. Installing Docker there just to run one exporter
+costs hundreds of MB of RAM and disk and adds sustained writes to a microSD card, for no benefit.
+
+Install the exporter natively instead — the same script, no Docker required:
+
+```bash
+scp -r deploy/node-exporter-host pi:/home/pi/node-exporter-host
+ssh pi 'sudo /home/pi/node-exporter-host/install.sh'
+ssh pi 'curl -s localhost:9107/metrics | head'
+```
+
+`install.sh` auto-detects the CPU architecture (`x86_64` → `linux-amd64`, `aarch64` → `linux-arm64`,
+`armv7l`/`armv6l` → `linux-armv7`), so the same script works on the x86 servers and on ARM boards.
+Nothing else from this repo is deployed to such a host — no compose file, no override, no `.env`.
+
+**Scraping an agent-only host:** `prometheus.yml` currently templates a single node target
+(`${PC1_TARGET}` / `${PC1_ALIAS}` / `${PC1_IP}`). To also scrape the Pi, add a second entry to the
+`node` job on whichever server's Prometheus should own it (the Pi shares the 192.168.1.x subnet with
+the School server):
+
+```yaml
+  - job_name: "node"
+    static_configs:
+      - targets: ["${PC1_TARGET}"]
+        labels: { alias: "${PC1_ALIAS}", ip: "${PC1_IP}" }
+      - targets: ["192.168.1.104:9107"]
+        labels: { alias: "Raspberry-Pi", ip: "192.168.1.104" }
+```
+
+⚠️ The job's `relabel_configs` rewrites `instance` to the constant `node_exporter:9100`. With more
+than one target that collapses every host onto the same `instance` label and `InstanceDown` /
+CPU / RAM / disk alerts can no longer tell them apart — drop that block (or make it per-target)
+before adding a second target.
+
 ## 📂 Project Structure
 
 - `docker-compose.yml`: Defines the services, networks, and volumes.
 - `prometheus.yml`: Configuration file for Prometheus scrape jobs.
+- `deploy/node-exporter-host/`: arch-aware installer + systemd unit for running `node_exporter`
+  natively (snap-Docker hosts, and Docker-less boxes like the Raspberry Pi).

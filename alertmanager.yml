@@ -7,8 +7,21 @@ route:
   group_interval: 10s
   repeat_interval: 1h
   receiver: 'telegram'
+  routes:
+    # Heartbeat: never goes to Telegram, only to healthchecks.io (dead man's switch)
+    - matchers:
+        - alertname = Watchdog
+      receiver: 'heartbeat'
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
 
 receivers:
+- name: 'heartbeat'
+  webhook_configs:
+  - url: '${HEARTBEAT_URL}'
+    send_resolved: false
+
 - name: 'telegram'
   telegram_configs:
   - bot_token: '${TELEGRAM_BOT_TOKEN}'
