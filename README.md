@@ -43,8 +43,13 @@ The `prometheus.yml` file defines the scrape targets. By default, it is configur
 - Node Exporter (`node_exporter:9100`)
 
 ### Grafana
-- **First Login**: You will be prompted to change the default password (`admin/admin`).
-- **Data Source**: To add Prometheus as a data source in Grafana, use the URL `http://prometheus:9090`.
+- **First Login**: Default credentials are `admin` / `admin` (override `GF_SECURITY_ADMIN_PASSWORD` in `docker-compose.override.yml` when exposing publicly).
+- **Auto-Provisioned Data Source & Dashboards**: `docker-compose.yml` mounts `./grafana/provisioning` into `/etc/grafana/provisioning`, which automatically configures:
+  - **Prometheus** data source (`http://prometheus:9090`, `uid: prometheus`, default)
+  - **Node Exporter Full** (Grafana ID `1860`) — CPU, RAM, disk, network
+  - **Better NVIDIA DCGM Dashboard** (Grafana ID `22515`) — GPU metrics (used with `--profile gpu`)
+
+> **Note on `nvidia/dcgm-exporter:latest` (DCGM 4.x):** Newer `dcgm-exporter` images use OpenMetrics 4.x metric names (`DCGM_FI_DEV_GPU_TEMP_CELSIUS`, `DCGM_FI_DEV_BOARD_POWER_WATTS`, `DCGM_FI_DEV_FB_USED_BYTES`, `DCGM_FI_DEV_GPU_UTIL_RATIO`, `DCGM_FI_DEV_SM_CLOCK_HERTZ`, `DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL`, `DCGM_FI_PROF_TENSOR_UTIL_RATIO`) and lowercase `hostname` instead of `Hostname`. The provisioned `nvidia-dcgm-exporter.json` is already patched for DCGM 4.x; if you import another older DCGM dashboard from grafana.com and it shows "No data", update those metric names and `Hostname` → `hostname`.
 
 ## 💓 Dead man's switch (server-down detection)
 

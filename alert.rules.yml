@@ -60,3 +60,33 @@ groups:
         annotations:
           summary: "Host High Network Traffic (instance {{ $labels.instance }})"
           description: "Combined network traffic (download/upload) on instance {{ $labels.instance }} is above 100 MB/s (current traffic: {{ $value | humanize1024 }}B/s)."
+
+      # Hardware integrity alerts (checked against .env baseline, survives reboots/outages)
+      - alert: HostMemoryMissing
+        expr: (node_memory_MemTotal_bytes / 1073741824) < ${EXPECTED_RAM_GB}
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RAM below expected baseline on {{ $labels.alias }}"
+          description: "Total RAM on {{ $labels.alias }} ({{ $labels.ip }}) is {{ $value | printf \"%.1f\" }} GiB, expected at least ${EXPECTED_RAM_GB} GiB. Possible RAM removal or failure."
+
+      - alert: HostDiskMissing
+        expr: count by(instance, alias, ip) (node_disk_read_bytes_total{device=~"sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+|hd[a-z]+"}) < ${EXPECTED_DISK_COUNT}
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Physical disk missing on {{ $labels.alias }}"
+          description: "Detected {{ $value }} physical disk(s) on {{ $labels.alias }} ({{ $labels.ip }}), expected ${EXPECTED_DISK_COUNT}. Check if a drive was unplugged or failed."
+
+      - alert: HostGpuMissingOrChanged
+        expr: (count(DCGM_FI_DEV_GPU_TEMP_CELSIUS{modelName=~"${EXPECTED_GPU_MODEL}",UUID=~"${EXPECTED_GPU_UUID}"}) or vector(0)) < ${EXPECTED_GPU_COUNT}
+        for: 1m
+        labels:
+          severity: critical
+          alias: "${PC1_ALIAS}"
+          ip: "${PC1_IP}"
+        annotations:
+          summary: "GPU missing or replaced on ${PC1_ALIAS}"
+          description: "Expected ${EXPECTED_GPU_COUNT} GPU(s) matching model '${EXPECTED_GPU_MODEL}' and UUID '${EXPECTED_GPU_UUID}' on ${PC1_ALIAS} (${PC1_IP}), found {{ $value }}."

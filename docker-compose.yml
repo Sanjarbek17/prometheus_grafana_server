@@ -6,21 +6,34 @@ services:
       - "9097:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.tmpl.yml
-      - ./alert.rules.yml:/etc/prometheus/alert.rules.yml
+      - ./alert.rules.yml:/etc/prometheus/alert.rules.tmpl.yml
       - prometheus_data:/prometheus
     entrypoint:
       - /bin/sh
       - -c
       - |
-        sed -e 's/\$${PC1_TARGET}/'$$PC1_TARGET'/g' \
-            -e 's/\$${PC1_ALIAS}/'$$PC1_ALIAS'/g' \
-            -e 's/\$${PC1_IP}/'$$PC1_IP'/g' \
+        sed -e 's|\$${PC1_TARGET}|'"$$PC1_TARGET"'|g' \
+            -e 's|\$${PC1_ALIAS}|'"$$PC1_ALIAS"'|g' \
+            -e 's|\$${PC1_IP}|'"$$PC1_IP"'|g' \
             /etc/prometheus/prometheus.tmpl.yml > /tmp/prometheus.yml
+        sed -e 's|\$${PC1_ALIAS}|'"$$PC1_ALIAS"'|g' \
+            -e 's|\$${PC1_IP}|'"$$PC1_IP"'|g' \
+            -e 's|\$${EXPECTED_RAM_GB}|'"$$EXPECTED_RAM_GB"'|g' \
+            -e 's|\$${EXPECTED_DISK_COUNT}|'"$$EXPECTED_DISK_COUNT"'|g' \
+            -e 's|\$${EXPECTED_GPU_COUNT}|'"$$EXPECTED_GPU_COUNT"'|g' \
+            -e 's|\$${EXPECTED_GPU_MODEL}|'"$$EXPECTED_GPU_MODEL"'|g' \
+            -e 's|\$${EXPECTED_GPU_UUID}|'"$$EXPECTED_GPU_UUID"'|g' \
+            /etc/prometheus/alert.rules.tmpl.yml > /tmp/alert.rules.yml
         exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus
     environment:
       - PC1_TARGET=${PC1_TARGET:-host.docker.internal:9107}
       - PC1_ALIAS=${PC1_ALIAS:-Main-Server}
       - PC1_IP=${PC1_IP:-127.0.0.1}
+      - EXPECTED_RAM_GB=${EXPECTED_RAM_GB:-0}
+      - EXPECTED_DISK_COUNT=${EXPECTED_DISK_COUNT:-0}
+      - EXPECTED_GPU_COUNT=${EXPECTED_GPU_COUNT:-0}
+      - EXPECTED_GPU_MODEL=${EXPECTED_GPU_MODEL:-.*}
+      - EXPECTED_GPU_UUID=${EXPECTED_GPU_UUID:-.*}
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -51,6 +64,7 @@ services:
       - "${GRAFANA_PORT:-8007}:3000"
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
