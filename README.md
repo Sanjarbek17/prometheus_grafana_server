@@ -70,6 +70,46 @@ Setup (once per server):
 
 Hosts without the Docker stack (Raspberry Pi): `sudo deploy/heartbeat-cron/install.sh https://hc-ping.com/<uuid>` installs a 1-minute cron ping instead.
 
+## 🌍 Public Grafana on a domain (own Cloudflare tunnel)
+
+To put Grafana on `grafana-<server>.bhgroup.uz`, give it its **own** tunnel running as a container,
+never a new hostname in the server's systemd `cloudflared` (that one carries SSH; breaking it locks us out).
+
+1. On the Mac (bhgroup.uz cert is `~/.cloudflared/cert.pem`):
+   `cloudflared --origincert ~/.cloudflared/cert.pem tunnel create <server>-grafana`, then
+   `cloudflared --origincert ~/.cloudflared/cert.pem tunnel route dns <UUID> grafana-<server>.bhgroup.uz`.
+2. Copy `~/.cloudflared/<UUID>.json` to the server as `~/.cloudflared-grafana/creds.json` and add
+   `~/.cloudflared-grafana/config.yml`:
+   ```yaml
+   tunnel: <UUID>
+   credentials-file: /etc/cloudflared/creds.json
+   ingress:
+     - hostname: grafana-<server>.bhgroup.uz
+       service: http://grafana:3000
+     - service: http_status:404
+   ```
+3. In that server's (gitignored) `docker-compose.override.yml`:
+   ```yaml
+   services:
+     grafana:
+       environment:
+         - GF_SECURITY_ADMIN_PASSWORD=<strong password>   # public now: never admin/admin
+         - GF_SERVER_ROOT_URL=https://grafana-<server>.bhgroup.uz
+     cloudflared-grafana:
+       image: cloudflare/cloudflared:latest
+       container_name: cloudflared_grafana
+       command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+       user: "1000:1000"
+       volumes:
+         - /home/<user>/.cloudflared-grafana:/etc/cloudflared:ro
+       depends_on: [grafana]
+       restart: unless-stopped
+   ```
+4. `docker compose up -d` → `docker logs cloudflared_grafana | grep Registered` → open the URL.
+
+`GF_SECURITY_ADMIN_PASSWORD` only applies when Grafana's database is first created; on an existing
+install change it with `docker exec grafana grafana cli admin reset-admin-password <pw>`.
+
 ## 🧹 Maintenance
 
 **Stop the services:**
