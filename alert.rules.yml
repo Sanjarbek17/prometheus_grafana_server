@@ -90,3 +90,42 @@ groups:
         annotations:
           summary: "GPU missing or replaced on ${PC1_ALIAS}"
           description: "Expected ${EXPECTED_GPU_COUNT} GPU(s) matching model '${EXPECTED_GPU_MODEL}' and UUID '${EXPECTED_GPU_UUID}' on ${PC1_ALIAS} (${PC1_IP}), found {{ $value }}."
+
+  # Madaniyat theatre servers: the nightly SSD -> HDD media move (systemd timer
+  # madaniyat-media-archive, 03:30). The metrics come from node_exporter's textfile
+  # collector (/var/lib/node_exporter/textfile_collector), in the same scrape as the host
+  # metrics, so they carry the same instance/alias/ip labels. Servers without the job have
+  # none of these series, so these alerts stay quiet there.
+  # Unit tests: tests/media_archive_test.yml (how to run: README).
+  - name: media-archive
+    rules:
+      - alert: MediaArchiveFailed
+        expr: madaniyat_media_archive_last_run_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Media archive (SSD -> HDD) failed on {{ $labels.alias }}"
+          description: "Last night's move of old camera images from the SSD to the HDD failed on {{ $labels.alias }} ({{ $labels.ip }}). Old images stay on the SSD until it works. On the server: journalctl -u madaniyat-media-archive -n 50 (is the HDD mounted? findmnt /mnt/hdd), fix the cause, then sudo systemctl start madaniyat-media-archive. Clears after a successful run."
+
+      - alert: MediaArchiveStale
+        expr: time() - madaniyat_media_archive_last_success_timestamp_seconds > 172800
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Media archive (SSD -> HDD) has not succeeded for 2 days on {{ $labels.alias }}"
+          description: "No successful SSD -> HDD media move on {{ $labels.alias }} ({{ $labels.ip }}) for {{ $value | humanizeDuration }}; it should run every night at 03:30. On the server check the timer (systemctl list-timers madaniyat-media-archive.timer), the HDD mount (findmnt /mnt/hdd) and the log (journalctl -u madaniyat-media-archive -n 50), then sudo systemctl start madaniyat-media-archive."
+
+      - alert: MediaArchiveSsdFilling
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/",fstype=~"ext4|xfs|btrfs|zfs"} * 100)
+            / node_filesystem_size_bytes{mountpoint="/",fstype=~"ext4|xfs|btrfs|zfs"} < 15
+          and on(instance, alias, ip)
+            (madaniyat_media_archive_last_run_timestamp_seconds or madaniyat_media_archive_last_success_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSD almost full on {{ $labels.alias }} ({{ $value | printf \"%.1f\" }}% free)"
+          description: "The root filesystem (SSD) on {{ $labels.alias }} ({{ $labels.ip }}) has {{ $value | printf \"%.1f\" }}% free, under 15%. The nightly media move to the HDD is failing or not keeping up. On the server: journalctl -u madaniyat-media-archive -n 50; see what else is big: sudo du -xh --max-depth=2 / | sort -h | tail; or keep fewer days on the SSD (MIN_AGE_DAYS: re-run install_media_archive.sh with --min-age-days 1)."

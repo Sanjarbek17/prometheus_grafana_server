@@ -1,0 +1,113 @@
+# promtool unit tests for the media-archive alert group in alert.rules.yml.
+# alert.rules.yml is a template, so render it first (README, "Testing the alert rules").
+rule_files:
+  - ../alert.rules.rendered.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A failed run alerts after 1m; a host whose last run succeeded does not.
+  - interval: 1m
+    input_series:
+      - series: 'madaniyat_media_archive_last_run_success{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1"}'
+        values: '1 1 0 0 0 0 1 1'
+      - series: 'madaniyat_media_archive_last_run_success{job="node",instance="node_exporter:9100",alias="Andijon",ip="10.0.0.2"}'
+        values: '1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediaArchiveFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: MediaArchiveFailed
+        exp_alerts: []   # pending, for: 1m
+      - eval_time: 4m
+        alertname: MediaArchiveFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: node_exporter:9100
+              alias: Namangan
+              ip: 10.0.0.1
+            exp_annotations:
+              summary: "Media archive (SSD -> HDD) failed on Namangan"
+              description: "Last night's move of old camera images from the SSD to the HDD failed on Namangan (10.0.0.1). Old images stay on the SSD until it works. On the server: journalctl -u madaniyat-media-archive -n 50 (is the HDD mounted? findmnt /mnt/hdd), fix the cause, then sudo systemctl start madaniyat-media-archive. Clears after a successful run."
+      - eval_time: 7m
+        alertname: MediaArchiveFailed
+        exp_alerts: []   # the next run succeeded
+
+  # No success for more than 2 days (the test clock starts at Unix time 0).
+  - interval: 1m   # 1m samples: with hourly ones the series goes stale between samples (5m lookback)
+    input_series:
+      # last success at t=0, never again
+      - series: 'madaniyat_media_archive_last_success_timestamp_seconds{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1"}'
+        values: '0x3000'
+      # succeeds every night (timestamp moves with the clock)
+      - series: 'madaniyat_media_archive_last_success_timestamp_seconds{job="node",instance="node_exporter:9100",alias="Andijon",ip="10.0.0.2"}'
+        values: '0+60x3000'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: MediaArchiveStale
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: MediaArchiveStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: node_exporter:9100
+              alias: Namangan
+              ip: 10.0.0.1
+            exp_annotations:
+              summary: "Media archive (SSD -> HDD) has not succeeded for 2 days on Namangan"
+              description: "No successful SSD -> HDD media move on Namangan (10.0.0.1) for 2d 1h 0m 0s; it should run every night at 03:30. On the server check the timer (systemctl list-timers madaniyat-media-archive.timer), the HDD mount (findmnt /mnt/hdd) and the log (journalctl -u madaniyat-media-archive -n 50), then sudo systemctl start madaniyat-media-archive."
+
+  # "/" under 15% free for 30m, only on hosts that run the archive. All hosts share
+  # instance="node_exporter:9100" (prometheus.yml rewrites it), so the join must also use
+  # alias/ip, or Kino (no archive) would match Namangan's archive metric.
+  - interval: 1m
+    input_series:
+      # Namangan: archive job, 10% free -> alerts
+      - series: 'node_filesystem_avail_bytes{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '10x60'
+      - series: 'node_filesystem_size_bytes{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '100x60'
+      # its HDD is full too, but only "/" counts
+      - series: 'node_filesystem_avail_bytes{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1",device="/dev/sda1",fstype="ext4",mountpoint="/mnt/hdd"}'
+        values: '1x60'
+      - series: 'node_filesystem_size_bytes{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1",device="/dev/sda1",fstype="ext4",mountpoint="/mnt/hdd"}'
+        values: '100x60'
+      # only the systemd run-status metric so far (never succeeded): still counts
+      - series: 'madaniyat_media_archive_last_run_timestamp_seconds{job="node",instance="node_exporter:9100",alias="Namangan",ip="10.0.0.1"}'
+        values: '0x60'
+      # Andijon: archive job, 40% free -> quiet
+      - series: 'node_filesystem_avail_bytes{job="node",instance="node_exporter:9100",alias="Andijon",ip="10.0.0.2",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '40x60'
+      - series: 'node_filesystem_size_bytes{job="node",instance="node_exporter:9100",alias="Andijon",ip="10.0.0.2",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '100x60'
+      - series: 'madaniyat_media_archive_last_success_timestamp_seconds{job="node",instance="node_exporter:9100",alias="Andijon",ip="10.0.0.2"}'
+        values: '0x60'
+      # Kino: no archive job, 5% free -> quiet here (HostOutOfDiskSpace covers it at 2%)
+      - series: 'node_filesystem_avail_bytes{job="node",instance="node_exporter:9100",alias="Kino",ip="10.0.0.3",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '5x60'
+      - series: 'node_filesystem_size_bytes{job="node",instance="node_exporter:9100",alias="Kino",ip="10.0.0.3",device="/dev/nvme0n1p2",fstype="ext4",mountpoint="/"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MediaArchiveSsdFilling
+        exp_alerts: []   # pending, for: 30m
+      - eval_time: 35m
+        alertname: MediaArchiveSsdFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: node_exporter:9100
+              alias: Namangan
+              ip: 10.0.0.1
+              device: /dev/nvme0n1p2
+              fstype: ext4
+              mountpoint: /
+            exp_annotations:
+              summary: "SSD almost full on Namangan (10.0% free)"
+              description: "The root filesystem (SSD) on Namangan (10.0.0.1) has 10.0% free, under 15%. The nightly media move to the HDD is failing or not keeping up. On the server: journalctl -u madaniyat-media-archive -n 50; see what else is big: sudo du -xh --max-depth=2 / | sort -h | tail; or keep fewer days on the SSD (MIN_AGE_DAYS: re-run install_media_archive.sh with --min-age-days 1)."

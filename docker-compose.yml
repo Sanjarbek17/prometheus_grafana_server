@@ -49,12 +49,18 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
+      # Textfile collector: *.prom files that host jobs write (e.g. the Madaniyat SSD->HDD
+      # media archive). Its own bind mount, not a path under /rootfs, so Docker creates the
+      # folder (root:root 0755) on hosts that have no such job; a missing folder would make
+      # node_exporter log an error on every scrape.
+      - /var/lib/node_exporter/textfile_collector:/textfile_collector:ro
     # 2. Tell node_exporter to use those mounted directories, and ignore the docker junk
     command:
       - '--path.procfs=/host/proc'
       - '--path.rootfs=/rootfs'
       - '--path.sysfs=/host/sys'
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|rootfs/var/lib/docker/containers|rootfs/var/lib/docker/overlay2|rootfs/run/docker/netns|rootfs/var/lib/docker/aufs)($$|/)'
+      - '--collector.textfile.directory=/textfile_collector'
       - '--web.listen-address=:9107'
 
   grafana:

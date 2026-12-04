@@ -7,7 +7,11 @@ Wants=network-online.target
 User=node_exporter
 Group=node_exporter
 Type=simple
-ExecStart=/usr/local/bin/node_exporter --web.listen-address=:9107
+# Textfile collector dir for *.prom files from host jobs (e.g. the Madaniyat media
+# archive). "+" runs mkdir as root, so the dir is root:root 0755 and exists even on hosts
+# without such a job (a missing dir makes node_exporter log an error on every scrape).
+ExecStartPre=+/bin/mkdir -p /var/lib/node_exporter/textfile_collector
+ExecStart=/usr/local/bin/node_exporter --web.listen-address=:9107 --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
 Restart=on-failure
 
 [Install]

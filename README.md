@@ -110,6 +110,36 @@ never a new hostname in the server's systemd `cloudflared` (that one carries SSH
 `GF_SECURITY_ADMIN_PASSWORD` only applies when Grafana's database is first created; on an existing
 install change it with `docker exec grafana grafana cli admin reset-admin-password <pw>`.
 
+## 📦 Host job metrics (textfile collector) and the media-archive alerts
+
+`node_exporter` also reads `*.prom` files from `/var/lib/node_exporter/textfile_collector` on
+the host (`--collector.textfile.directory`; in Docker that folder is bind-mounted at
+`/textfile_collector`, and Docker creates it if missing, so hosts without such jobs see no
+errors). The native unit in `deploy/node-exporter-host/` creates it too.
+
+On the Madaniyat theatre servers the nightly SSD -> HDD media move
+(`madaniyat-media-archive.service`, madaniyat_backend `deploy/media-archive/README.md`) writes
+`madaniyat_media_archive_*` metrics there. Group `media-archive` in `alert.rules.yml`:
+
+| Alert | Fires when | Severity |
+| :--- | :--- | :--- |
+| `MediaArchiveFailed` | `madaniyat_media_archive_last_run_success == 0` for 1m | critical |
+| `MediaArchiveStale` | no successful run for 2 days (`time() - madaniyat_media_archive_last_success_timestamp_seconds > 172800`) for 10m | warning |
+| `MediaArchiveSsdFilling` | `/` under 15% free for 30m, only on hosts that have the archive metrics | warning |
+
+Servers without the archive job have none of these series, so the alerts stay quiet there.
+First step on any of them: `journalctl -u madaniyat-media-archive -n 50` on that server.
+
+**Testing the alert rules** (needs Docker; run it on a server, not a low-memory laptop):
+
+```sh
+tests/run_rule_tests.sh
+```
+
+It renders `alert.rules.yml` the way the prometheus entrypoint does (dummy `${...}` values) into
+the git-ignored `alert.rules.rendered.yml`, then runs `promtool check rules` and
+`promtool test rules tests/*_test.yml`.
+
 ## 🧹 Maintenance
 
 **Stop the services:**
@@ -206,3 +236,4 @@ before adding a second target.
 - `prometheus.yml`: Configuration file for Prometheus scrape jobs.
 - `deploy/node-exporter-host/`: arch-aware installer + systemd unit for running `node_exporter`
   natively (snap-Docker hosts, and Docker-less boxes like the Raspberry Pi).
+- `tests/`: promtool unit tests for `alert.rules.yml` (`tests/run_rule_tests.sh`).
